@@ -8,12 +8,12 @@
 //! # 结构总览
 //!
 //! ```text
-//! CooperativeRwLock<T>              // 栈上的外壳，内联持有资源
+//! CooperativeRwLock<T, P, ..>       // 栈上的外壳，内联持有资源
 //! ├── _pin_  : PhantomPinned
-//! ├── core_  : Arc<RwCore<D, B, O>>  // 共享同步状态，Sized 且与 T 无关
+//! ├── core_  : P（默认 Box<RwCore<D, B, O, A>, A>） // 共享同步状态
 //! └── data_  : UnsafeCell<T>
 //!
-//! RwCore<D, B, O>
+//! RwCore<D, B, O, A>
 //! ├── stat_  : CoopRwState<D, B, O>    // 写者/可升级读者/读者计数/队列标记
 //! └── queue_ : SpinLock<QueuePayload>  // FIFO 队列 + 队列中独占等待者计数
 //! ```
@@ -22,10 +22,12 @@
 //! 等待队列，因此自身 `Sized` 且大小固定。Guard 通过"借用会话、会话借用
 //! 外壳"的路径访问数据，全程类型安全。
 //!
-//! # 分配器
+//! # 分配器与内核指针
 //!
-//! 锁的最后一个类型参数 `A` 是等待队列使用的分配器，默认 [`alloc::alloc::Global`]；
-//! 带状态的分配器可通过 `new_in` / `new_owned_in` 传入。
+//! 等待队列的分配器 `A` 默认 [`alloc::alloc::Global`]；带状态的分配器可通过
+//! `new_in` / `new_owned_in` 传入。共享内核的指针类型 `P` 默认为
+//! `Box<RwCore<D, B, O, A>, A>`，调用方可用 `new_with(data, core)` 传入
+//! 自定义 `P`，例如把外壳改由另一个分配器分配。
 //!
 //! # 并发模型
 //!
@@ -55,6 +57,7 @@ mod writer_;
 #[path = "../cooperative_tests_.rs"]
 mod tests_;
 
+pub use core_::RwCore as CooperativeRwCore;
 pub use super::error_::CoopRwLockError;
 pub use reader_::{ReadAcquireAsync, ReadAcquireFuture, ReaderGuard};
 pub use rwlock_::{

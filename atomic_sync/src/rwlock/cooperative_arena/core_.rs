@@ -96,7 +96,7 @@ enum WakeAction {
 }
 
 /// Arena 版读写锁的共享内核。
-pub(super) struct RwCoreArena<D, B, O = StrictOrderings, A: Allocator = Global>
+pub struct RwCoreArena<D, B, O = StrictOrderings, A: Allocator = Global>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
@@ -128,7 +128,27 @@ where
     O: TrCmpxchOrderings,
     A: Allocator,
 {
-    pub(super) fn new_in(cell: B, alloc: A) -> Self {
+    /// 用给定的原子单元与分配器构造内核。
+    ///
+    /// `cell` 的初值必须是零（空闲状态）；`alloc` 用于 Arena chunk 分配。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #![feature(allocator_ext)]
+    /// use atomic_sync::rwlock::cooperative_arena::{
+    ///     CooperativeRwCoreArena, CooperativeRwLock,
+    /// };
+    /// use core::sync::atomic::AtomicUsize;
+    /// use std::alloc::Global;
+    ///
+    /// let core = CooperativeRwCoreArena::<usize, AtomicUsize>::new_in(
+    ///     AtomicUsize::new(0),
+    ///     Global,
+    /// );
+    /// let lock = CooperativeRwLock::new_with(0usize, Box::new_in(core, Global));
+    /// ```
+    pub fn new_in(cell: B, alloc: A) -> Self {
         RwCoreArena {
             stat_: CoopRwState::new(cell),
             active_read_group_: AtomexPtr::new(AtomicPtr::new(core::ptr::null_mut())),

@@ -59,8 +59,9 @@ pub(super) enum AcqProgress<A: Allocator> {
 /// 读写锁的共享内核。
 ///
 /// 它不承载被保护的资源 `T`（资源内联在 `CooperativeRwLock` 外壳里），
-/// 因此与 `T` 的类型和大小都无关，可以稳定地放在 `Arc` 里共享。
-pub(super) struct RwCore<D, B, O = StrictOrderings, A: Allocator = Global>
+/// 因此与 `T` 的类型和大小都无关，可以稳定地放在 `Box` 或调用方提供的
+/// 共享指针里。
+pub struct RwCore<D, B, O = StrictOrderings, A: Allocator = Global>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
@@ -80,7 +81,7 @@ where
 /// 节点可能长期留在队列中段（`prune_front_` 只剪队首），已放行但尚未领取的槽位
 /// 也仍然算在等。
 ///
-/// 它与队列共用同一把锁，因此只在持有队列锁时读写。`RwCore` 共享在 `Arc` 里，
+/// 它与队列共用同一把锁，因此只在持有队列锁时读写。`RwCore` 共享在 `P` 里，
 /// 所有入口只拿得到 `&self`，把计数器放进锁内载荷是它唯一不需要 `unsafe` 的
 /// 可变访问路径。
 struct QueuePayload<A: Allocator> {
@@ -95,7 +96,25 @@ where
     O: TrCmpxchOrderings,
     A: AllocatorClone,
 {
-    pub(super) fn new_in(cell: B, alloc: A) -> Self {
+    /// 用给定的原子单元与分配器构造内核。
+    ///
+    /// `cell` 的初值必须是零（空闲状态）；`alloc` 用于等待队列与等待节点。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #![feature(allocator_ext)]
+    /// use atomic_sync::rwlock::cooperative::{CooperativeRwCore, CooperativeRwLock};
+    /// use core::sync::atomic::AtomicUsize;
+    /// use std::alloc::Global;
+    ///
+    /// let core = CooperativeRwCore::<usize, AtomicUsize>::new_in(
+    ///     AtomicUsize::new(0),
+    ///     Global,
+    /// );
+    /// let lock = CooperativeRwLock::new_with(0usize, Box::new_in(core, Global));
+    /// ```
+    pub fn new_in(cell: B, alloc: A) -> Self {
         RwCore {
             stat_: CoopRwState::new(cell),
             queue_: SpinLock::new(QueuePayload {
