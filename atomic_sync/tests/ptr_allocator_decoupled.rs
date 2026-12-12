@@ -1,6 +1,6 @@
-//! 验证 `from_core` 能把内核外壳与等待队列的分配器拆开。
+//! 验证 `new_with` 能把内核外壳与等待队列的分配器拆开。
 //!
-//! Verifies `from_core` decouples the core shell allocator from the wait queue
+//! Verifies `new_with` decouples the core shell allocator from the wait queue
 //! allocator.
 
 #![feature(allocator_ext)]
@@ -59,12 +59,36 @@ impl CountingAlloc {
     }
 }
 
+/// 只用于编译期验证 `new_with` 是 `const fn`；它的 `deref` 不会被调用。
+///
+/// Only used to verify at compile time that `new_with` is a `const fn`; its
+/// `deref` is never called.
+struct NeverPtr;
+
+impl core::ops::Deref for NeverPtr {
+    type Target = CooperativeRwCore<usize, AtomicUsize, StrictOrderings, Global>;
+
+    fn deref(&self) -> &Self::Target {
+        unreachable!("NeverPtr 只用于 const 构造检查")
+    }
+}
+
+#[allow(dead_code)]
+const CONST_LOCK: HeapLock<
+    u64,
+    usize,
+    AtomicUsize,
+    StrictOrderings,
+    Global,
+    NeverPtr,
+> = HeapLock::new_with(0u64, NeverPtr);
+
 /// 验证堆分配版：Box 外壳走 `Global`，等待节点走 `CountingAlloc`。
 ///
 /// Verifies the heap-backed variant: the Box shell uses `Global` while wait
 /// nodes use `CountingAlloc`.
 ///
-/// - 手段：用 `from_core` 构造锁，外壳分配器为 `Global`、等待队列分配器为
+/// - 手段：用 `new_with` 构造锁，外壳分配器为 `Global`、等待队列分配器为
 ///   `CountingAlloc`；写者持有时排队一个读者，观察计数增长。
 /// - 判断：排队后计数严格增长，且锁在释放写者后能正常放行读者。
 #[test]
@@ -78,7 +102,7 @@ fn heap_core_and_wait_queue_can_use_different_allocators() {
         ),
         Global,
     );
-    let lock = HeapLock::from_core(0u64, core);
+    let lock = HeapLock::new_with(0u64, core);
     let base = counter.count_();
 
     let waker = Waker::noop();
@@ -115,7 +139,7 @@ fn heap_core_and_wait_queue_can_use_different_allocators() {
 /// Verifies the Arena variant: the Box shell uses `Global` while chunks use
 /// `CountingAlloc`.
 ///
-/// - 手段：用 `from_core` 构造锁，外壳分配器为 `Global`、Arena chunk 分配器
+/// - 手段：用 `new_with` 构造锁，外壳分配器为 `Global`、Arena chunk 分配器
 ///   为 `CountingAlloc`；写者持有时排队一个读者，触发 chunk 分配。
 /// - 判断：排队后计数严格增长，且锁在释放写者后能正常放行读者。
 #[test]
@@ -129,7 +153,7 @@ fn arena_core_and_wait_queue_can_use_different_allocators() {
         ),
         Global,
     );
-    let lock = ArenaLock::from_core(0u64, core);
+    let lock = ArenaLock::new_with(0u64, core);
     let base = counter.count_();
 
     let waker = Waker::noop();

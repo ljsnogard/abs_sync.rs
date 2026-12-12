@@ -37,6 +37,26 @@ pub type CooperativeRwLockBorrowed<'a, T, C = AtomicUsize, O = StrictOrderings, 
 pub type CooperativeRwLockOwned<T, C = AtomicUsize, O = StrictOrderings, A = Global> =
     CooperativeRwLock<T, <C as TrAtomicCell>::Value, C, O, A>;
 
+/// 自定义内核指针 `P` 的协作式读写锁；`P` 紧跟 `T`，分配器 `A` 放在最后。
+pub type CooperativeRwLockWith<
+    T: ?Sized,
+    P,
+    D = usize,
+    B = AtomicUsize,
+    O = StrictOrderings,
+    A = Global,
+> = CooperativeRwLock<T, D, B, O, A, P>;
+
+/// 以自有的原子单元构造、并自定义内核指针 `P` 的协作式读写锁。
+pub type CooperativeRwLockOwnedWith<
+    T,
+    P,
+    C = AtomicUsize,
+    O = StrictOrderings,
+    A = Global,
+> = CooperativeRwLock<T, <C as TrAtomicCell>::Value, C, O, A, P>;
+
+
 impl<T, C, O, A> CooperativeRwLockOwned<T, C, O, A>
 where
     C: TrAtomicCell,
@@ -122,7 +142,8 @@ pub struct CooperativeRwLock<
     B = AtomicUsize,
     O = StrictOrderings,
     A: Allocator = Global,
-    P = Box<RwCore<D, B, O, A>, A>> where
+    P = Box<RwCore<D, B, O, A>, A>,
+> where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
@@ -177,7 +198,7 @@ where
     /// 用调用方构造好的内核指针创建锁。
     ///
     /// `core` 的所有权交给锁；它必须指向由 `cell`（初值为零）构造的内核。
-    pub fn from_core(data: T, core: P) -> Self {
+    pub const fn new_with(data: T, core: P) -> Self {
         CooperativeRwLock {
             _pin_: PhantomPinned,
             core_: core,
