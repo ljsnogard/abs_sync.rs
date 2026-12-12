@@ -29,33 +29,27 @@ use crate::rwlock::error_::CoopRwLockError;
 ///
 /// 最后一个类型参数 `A` 是等待队列使用的分配器，默认 [`Global`]。
 pub type CooperativeRwLockBorrowed<'a, T, C = AtomicUsize, O = StrictOrderings, A = Global> =
-    CooperativeRwLock<T, <C as TrAtomicCell>::Value, &'a mut C, O, A>;
+    CooperativeRwLock<
+        T,
+        Box<RwCore<<C as TrAtomicCell>::Value, &'a mut C, O, A>, A>,
+        <C as TrAtomicCell>::Value,
+        &'a mut C,
+        O,
+        A,
+    >;
 
 /// 以"自有的原子单元"构造的协作式读写锁。
 ///
 /// 最后一个类型参数 `A` 是等待队列使用的分配器，默认 [`Global`]。
 pub type CooperativeRwLockOwned<T, C = AtomicUsize, O = StrictOrderings, A = Global> =
-    CooperativeRwLock<T, <C as TrAtomicCell>::Value, C, O, A>;
-
-/// 自定义内核指针 `P` 的协作式读写锁；`P` 紧跟 `T`，分配器 `A` 放在最后。
-pub type CooperativeRwLockWith<
-    T: ?Sized,
-    P,
-    D = usize,
-    B = AtomicUsize,
-    O = StrictOrderings,
-    A = Global,
-> = CooperativeRwLock<T, D, B, O, A, P>;
-
-/// 以自有的原子单元构造、并自定义内核指针 `P` 的协作式读写锁。
-pub type CooperativeRwLockOwnedWith<
-    T,
-    P,
-    C = AtomicUsize,
-    O = StrictOrderings,
-    A = Global,
-> = CooperativeRwLock<T, <C as TrAtomicCell>::Value, C, O, A, P>;
-
+    CooperativeRwLock<
+        T,
+        Box<RwCore<<C as TrAtomicCell>::Value, C, O, A>, A>,
+        <C as TrAtomicCell>::Value,
+        C,
+        O,
+        A,
+    >;
 
 impl<T, C, O, A> CooperativeRwLockOwned<T, C, O, A>
 where
@@ -137,11 +131,12 @@ where
 /// ```
 pub struct CooperativeRwLock<
     T: ?Sized,
+    P,
     D = usize,
     B = AtomicUsize,
     O = StrictOrderings,
     A: Allocator = Global,
-    P = Box<RwCore<D, B, O, A>, A>> where
+> where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
@@ -154,7 +149,7 @@ pub struct CooperativeRwLock<
     data_: UnsafeCell<T>,
 }
 
-impl<T, D, B, O, A> CooperativeRwLock<T, D, B, O, A, Box<RwCore<D, B, O, A>, A>>
+impl<T, D, B, O, A> CooperativeRwLock<T, Box<RwCore<D, B, O, A>, A>, D, B, O, A>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
@@ -167,7 +162,7 @@ where
     }
 }
 
-impl<T, D, B, O, A> CooperativeRwLock<T, D, B, O, A, Box<RwCore<D, B, O, A>, A>>
+impl<T, D, B, O, A> CooperativeRwLock<T, Box<RwCore<D, B, O, A>, A>, D, B, O, A>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
@@ -185,7 +180,7 @@ where
     }
 }
 
-impl<T, D, B, O, A, P> CooperativeRwLock<T, D, B, O, A, P>
+impl<T, D, B, O, A, P> CooperativeRwLock<T, P, D, B, O, A>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
@@ -213,7 +208,7 @@ where
     }
 }
 
-impl<T: ?Sized, D, B, O, A, P> CooperativeRwLock<T, D, B, O, A, P>
+impl<T: ?Sized, D, B, O, A, P> CooperativeRwLock<T, P, D, B, O, A>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
@@ -245,7 +240,7 @@ where
     }
 }
 
-impl<T: ?Sized, D, B, O, A, P> TrAsyncRwLock for CooperativeRwLock<T, D, B, O, A, P>
+impl<T: ?Sized, D, B, O, A, P> TrAsyncRwLock for CooperativeRwLock<T, P, D, B, O, A>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
@@ -270,7 +265,7 @@ where
 // SAFETY: 与 `std::sync::RwLock` 相同的论证：只要 `T: Send + Sync`，
 // 跨线程共享本锁、以及把锁的所有权搬到别的线程都是安全的；
 // 独占访问由状态字保证。
-unsafe impl<T: ?Sized + Send, D, B, O, A, P> Send for CooperativeRwLock<T, D, B, O, A, P>
+unsafe impl<T: ?Sized + Send, D, B, O, A, P> Send for CooperativeRwLock<T, P, D, B, O, A>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell> + Send,
@@ -280,7 +275,7 @@ where
 }
 
 // SAFETY: 见上。
-unsafe impl<T: ?Sized + Send + Sync, D, B, O, A, P> Sync for CooperativeRwLock<T, D, B, O, A, P>
+unsafe impl<T: ?Sized + Send + Sync, D, B, O, A, P> Sync for CooperativeRwLock<T, P, D, B, O, A>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell> + Sync,
@@ -291,7 +286,7 @@ where
 
 /// 一次上锁会话：它只是外壳的借用，本身不持有任何状态。
 pub struct CooperativeAcqSession<'a, T: ?Sized, D, B, O, A = Global, P = Box<RwCore<D, B, O, A>, A>>(
-    &'a CooperativeRwLock<T, D, B, O, A, P>,
+    &'a CooperativeRwLock<T, P, D, B, O, A>,
 )
 where
     D: TrAtomicData + Unsigned,
@@ -307,7 +302,7 @@ where
     A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
     #[inline]
-    pub const fn new(lock: &'a CooperativeRwLock<T, D, B, O, A, P>) -> Self {
+    pub const fn new(lock: &'a CooperativeRwLock<T, P, D, B, O, A>) -> Self {
         CooperativeAcqSession(lock)
     }
 

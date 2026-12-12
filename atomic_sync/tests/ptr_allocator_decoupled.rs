@@ -76,11 +76,11 @@ impl core::ops::Deref for NeverPtr {
 #[allow(dead_code)]
 const CONST_LOCK: HeapLock<
     u64,
+    NeverPtr,
     usize,
     AtomicUsize,
     StrictOrderings,
     Global,
-    NeverPtr,
 > = HeapLock::new_with(0u64, NeverPtr);
 
 /// 验证堆分配版：Box 外壳走 `Global`，等待节点走 `CountingAlloc`。
