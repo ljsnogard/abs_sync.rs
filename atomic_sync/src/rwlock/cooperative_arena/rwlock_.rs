@@ -2,7 +2,7 @@
 
 use alloc::{
     alloc::{Allocator, Global},
-    sync::Arc,
+    boxed::Box,
 };
 use core::{
     alloc::AllocatorClone, borrow::BorrowMut, cell::UnsafeCell, marker::PhantomPinned,
@@ -128,7 +128,7 @@ pub struct CooperativeRwLock<
     A: AllocatorClone,
 {
     _pin_: PhantomPinned,
-    core_: Arc<RwCore<D, B, O, A>, A>,
+    core_: Box<RwCore<D, B, O, A>, A>,
     data_: UnsafeCell<T>,
 }
 
@@ -156,7 +156,7 @@ where
     pub fn new_in(data: T, cell: B, alloc: A) -> Self {
         CooperativeRwLock {
             _pin_: PhantomPinned,
-            core_: Arc::new_in(RwCore::new_in(cell, alloc.clone()), alloc),
+            core_: Box::new_in(RwCore::new_in(cell, alloc.clone()), alloc),
             data_: UnsafeCell::new(data),
         }
     }
