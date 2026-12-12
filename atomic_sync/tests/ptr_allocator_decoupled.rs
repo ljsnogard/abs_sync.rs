@@ -74,6 +74,7 @@ impl core::ops::Deref for NeverPtr {
 }
 
 #[allow(dead_code)]
+#[allow(clippy::declare_interior_mutable_const)]
 const CONST_LOCK: HeapLock<
     u64,
     NeverPtr,

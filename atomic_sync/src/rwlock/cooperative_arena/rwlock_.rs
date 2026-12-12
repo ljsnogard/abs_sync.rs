@@ -85,13 +85,17 @@ where
 /// 协作式读写锁。
 ///
 /// 它把被保护的资源 `T` 内联持有（`T: ?Sized` 时作为最后一个字段），
-/// 而把全部同步状态放在 `Arc<RwCore<..>>` 里。`RwCore` 不泛型于 `T`，
-/// 因此自身 `Sized` 且大小固定。
+/// 而把全部同步状态放在内核指针 `P` 里（默认 `Box<RwCore<..>, A>`）。
+/// `RwCore` 不泛型于 `T`，因此自身 `Sized` 且大小固定。
 ///
-/// # 分配器
+/// # 分配器与内核指针
 ///
-/// 最后一个类型参数 `A`（默认 [`Global`]）用于等待队列与共享内核 `Arc` 的
-/// 分配。`new` / `new_owned` 使用 `A::default()`；带状态的分配器请改用
+/// 等待队列的分配器 `A`（默认 [`Global`]）只用于等待队列与等待节点；
+/// 共享内核的指针类型 `P` 默认为 `Box<RwCore<D, B, O, A>, A>`，在类型参数中
+/// 紧跟 `T`。需要把外壳交给另一个分配器（或换用别的共享指针）时，用
+/// [`new_with`](Self::new_with) 传入构造好的 `P`。
+///
+/// `new` / `new_owned` 使用 `A::default()`；带状态的分配器请改用
 /// `new_in` / `new_owned_in`。
 ///
 /// # 公平性
@@ -192,6 +196,24 @@ where
     /// 用调用方构造好的内核指针创建锁。
     ///
     /// `core` 的所有权交给锁；它必须指向由 `cell`（初值为零）构造的内核。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #![feature(allocator_ext)]
+    /// use atomic_sync::rwlock::cooperative_arena::{
+    ///     CooperativeRwCoreArena, CooperativeRwLock,
+    /// };
+    /// use core::sync::atomic::AtomicUsize;
+    /// use std::alloc::Global;
+    ///
+    /// let core = CooperativeRwCoreArena::<usize, AtomicUsize>::new_in(
+    ///     AtomicUsize::new(0),
+    ///     Global,
+    /// );
+    /// let lock = CooperativeRwLock::new_with(0usize, Box::new_in(core, Global));
+    /// assert_eq!(lock.reader_count(), 0);
+    /// ```
     pub const fn new_with(data: T, core: P) -> Self {
         CooperativeRwLock {
             _pin_: PhantomPinned,
