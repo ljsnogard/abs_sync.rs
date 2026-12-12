@@ -5,7 +5,8 @@ use alloc::{
     boxed::Box,
 };
 use core::{
-    alloc::AllocatorClone, borrow::BorrowMut, cell::UnsafeCell, marker::PhantomPinned,
+    alloc::AllocatorClone, borrow::BorrowMut, cell::UnsafeCell,
+    marker::{PhantomData, PhantomPinned},
     sync::atomic::AtomicUsize,
 };
 
@@ -41,7 +42,7 @@ where
     C: TrAtomicCell,
     <C as TrAtomicCell>::Value: TrAtomicData<AtomicCell = C> + Unsigned,
     O: TrCmpxchOrderings,
-    A: AllocatorClone + Default,
+    A: AllocatorClone + Send + Sync + Default,
 {
     /// 用默认（清零）状态字与默认分配器构造。
     pub fn new_owned(data: T) -> Self {
@@ -56,7 +57,7 @@ where
     C: TrAtomicCell,
     <C as TrAtomicCell>::Value: TrAtomicData<AtomicCell = C> + Unsigned,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync,
 {
     /// 用默认（清零）状态字与给定分配器构造。
     pub fn new_owned_in(data: T, alloc: A) -> Self {
@@ -120,23 +121,25 @@ pub struct CooperativeRwLock<
     B = AtomicUsize,
     O = StrictOrderings,
     A: Allocator = Global,
-> where
+    P = Box<RwCore<D, B, O, A>, A>> where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync,
+    P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
     _pin_: PhantomPinned,
-    core_: Box<RwCore<D, B, O, A>, A>,
+    core_: P,
+    _marker_: PhantomData<(D, B, O, A)>,
     data_: UnsafeCell<T>,
 }
 
-impl<T, D, B, O, A> CooperativeRwLock<T, D, B, O, A>
+impl<T, D, B, O, A> CooperativeRwLock<T, D, B, O, A, Box<RwCore<D, B, O, A>, A>>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone + Default,
+    A: AllocatorClone + Send + Sync + Default,
 {
     /// 用给定的原子单元与默认分配器构造；`cell` 的初值必须是零（空闲状态）。
     pub fn new(data: T, cell: B) -> Self {
@@ -144,22 +147,32 @@ where
     }
 }
 
-impl<T, D, B, O, A> CooperativeRwLock<T, D, B, O, A>
+impl<T, D, B, O, A> CooperativeRwLock<T, D, B, O, A, Box<RwCore<D, B, O, A>, A>>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync,
 {
     /// 用给定的原子单元与分配器构造；`cell` 的初值必须是零（空闲状态）。
     pub fn new_in(data: T, cell: B, alloc: A) -> Self {
         CooperativeRwLock {
             _pin_: PhantomPinned,
             core_: Box::new_in(RwCore::new_in(cell, alloc.clone()), alloc),
+            _marker_: PhantomData,
             data_: UnsafeCell::new(data),
         }
     }
+}
 
+impl<T, D, B, O, A, P> CooperativeRwLock<T, D, B, O, A, P>
+where
+    D: TrAtomicData + Unsigned,
+    B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
+    O: TrCmpxchOrderings,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
+    P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
+{
     /// 消费本锁，取出被保护的资源。
     ///
     /// 因为 `self` 被消费，此时不可能存在任何会话或 Guard。
@@ -168,15 +181,15 @@ where
     }
 }
 
-impl<T: ?Sized, D, B, O, A> CooperativeRwLock<T, D, B, O, A>
+impl<T: ?Sized, D, B, O, A, P> CooperativeRwLock<T, D, B, O, A, P>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
     /// 建立一个会话。
-    pub const fn acquire_session(&self) -> CooperativeAcqSession<'_, T, D, B, O, A> {
+    pub const fn acquire_session(&self) -> CooperativeAcqSession<'_, T, D, B, O, A, P> {
         CooperativeAcqSession::new(self)
     }
 
@@ -200,17 +213,17 @@ where
     }
 }
 
-impl<T: ?Sized, D, B, O, A> TrAsyncRwLock for CooperativeRwLock<T, D, B, O, A>
+impl<T: ?Sized, D, B, O, A, P> TrAsyncRwLock for CooperativeRwLock<T, D, B, O, A, P>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
     type Target = T;
 
     type AcqSess<'f>
-        = CooperativeAcqSession<'f, T, D, B, O, A>
+        = CooperativeAcqSession<'f, T, D, B, O, A, P>
     where
         Self: 'f;
 
@@ -225,49 +238,49 @@ where
 // SAFETY: 与 `std::sync::RwLock` 相同的论证：只要 `T: Send + Sync`，
 // 跨线程共享本锁、以及把锁的所有权搬到别的线程都是安全的；
 // 独占访问由状态字保证。
-unsafe impl<T: ?Sized + Send, D, B, O, A> Send for CooperativeRwLock<T, D, B, O, A>
+unsafe impl<T: ?Sized + Send, D, B, O, A, P> Send for CooperativeRwLock<T, D, B, O, A, P>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell> + Send,
     O: TrCmpxchOrderings,
-    A: AllocatorClone + Send,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
 }
 
 // SAFETY: 见上。
-unsafe impl<T: ?Sized + Send + Sync, D, B, O, A> Sync for CooperativeRwLock<T, D, B, O, A>
+unsafe impl<T: ?Sized + Send + Sync, D, B, O, A, P> Sync for CooperativeRwLock<T, D, B, O, A, P>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell> + Sync,
     O: TrCmpxchOrderings,
-    A: AllocatorClone + Sync,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
 }
 
 /// 一次上锁会话：它只是外壳的借用，本身不持有任何状态。
-pub struct CooperativeAcqSession<'a, T: ?Sized, D, B, O, A = Global>(
-    &'a CooperativeRwLock<T, D, B, O, A>,
+pub struct CooperativeAcqSession<'a, T: ?Sized, D, B, O, A = Global, P = Box<RwCore<D, B, O, A>, A>>(
+    &'a CooperativeRwLock<T, D, B, O, A, P>,
 )
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone;
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>;
 
-impl<'a, T: ?Sized, D, B, O, A> CooperativeAcqSession<'a, T, D, B, O, A>
+impl<'a, T: ?Sized, D, B, O, A, P> CooperativeAcqSession<'a, T, D, B, O, A, P>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
     #[inline]
-    pub const fn new(lock: &'a CooperativeRwLock<T, D, B, O, A>) -> Self {
+    pub const fn new(lock: &'a CooperativeRwLock<T, D, B, O, A, P>) -> Self {
         CooperativeAcqSession(lock)
     }
 
     #[inline]
-    pub fn try_read(&mut self) -> Result<ReaderGuard<'a, '_, T, D, B, O, A>, CoopRwLockError> {
+    pub fn try_read(&mut self) -> Result<ReaderGuard<'a, '_, T, D, B, O, A, P>, CoopRwLockError> {
         if self.0.core_.try_read_fast() {
             Result::Ok(ReaderGuard::new(self))
         } else {
@@ -276,7 +289,7 @@ where
     }
 
     #[inline]
-    pub fn try_write(&mut self) -> Result<WriterGuard<'a, '_, T, D, B, O, A>, CoopRwLockError> {
+    pub fn try_write(&mut self) -> Result<WriterGuard<'a, '_, T, D, B, O, A, P>, CoopRwLockError> {
         if self.0.core_.try_write_fast() {
             Result::Ok(WriterGuard::new(self))
         } else {
@@ -287,7 +300,7 @@ where
     #[inline]
     pub fn try_upgradable_read(
         &mut self,
-    ) -> Result<UpgradableReaderGuard<'a, '_, T, D, B, O, A>, CoopRwLockError> {
+    ) -> Result<UpgradableReaderGuard<'a, '_, T, D, B, O, A, P>, CoopRwLockError> {
         if self.0.core_.try_upgradable_read_fast() {
             Result::Ok(UpgradableReaderGuard::new(self))
         } else {
@@ -296,7 +309,7 @@ where
     }
 
     #[inline]
-    pub fn read_async<'g>(&'g mut self) -> ReadAcquireAsync<'a, 'g, T, D, B, O, A>
+    pub fn read_async<'g>(&'g mut self) -> ReadAcquireAsync<'a, 'g, T, D, B, O, A, P>
     where
         'a: 'g,
     {
@@ -304,7 +317,7 @@ where
     }
 
     #[inline]
-    pub fn write_async<'g>(&'g mut self) -> WriteAcquireAsync<'a, 'g, T, D, B, O, A>
+    pub fn write_async<'g>(&'g mut self) -> WriteAcquireAsync<'a, 'g, T, D, B, O, A, P>
     where
         'a: 'g,
     {
@@ -314,7 +327,7 @@ where
     #[inline]
     pub fn upgradable_read_async<'g>(
         &'g mut self,
-    ) -> UpgradableReadAcquireAsync<'a, 'g, T, D, B, O, A>
+    ) -> UpgradableReadAcquireAsync<'a, 'g, T, D, B, O, A, P>
     where
         'a: 'g,
     {
@@ -322,12 +335,12 @@ where
     }
 }
 
-impl<'a, T: ?Sized, D, B, O, A> CooperativeAcqSession<'a, T, D, B, O, A>
+impl<'a, T: ?Sized, D, B, O, A, P> CooperativeAcqSession<'a, T, D, B, O, A, P>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
     #[inline]
     pub(super) fn core(&self) -> &RwCore<D, B, O, A> {
@@ -352,24 +365,24 @@ where
     //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
     pub(super) fn downgrade_writer_to_reader<'g>(
-        guard: WriterGuard<'a, 'g, T, D, B, O, A>,
-    ) -> ReaderGuard<'a, 'g, T, D, B, O, A> {
+        guard: WriterGuard<'a, 'g, T, D, B, O, A, P>,
+    ) -> ReaderGuard<'a, 'g, T, D, B, O, A, P> {
         let sess = Self::destruct_guard_(guard);
         sess.core().downgrade_write_to_read();
         ReaderGuard::new(sess)
     }
 
     pub(super) fn downgrade_writer_to_upgradable<'g>(
-        guard: WriterGuard<'a, 'g, T, D, B, O, A>,
-    ) -> UpgradableReaderGuard<'a, 'g, T, D, B, O, A> {
+        guard: WriterGuard<'a, 'g, T, D, B, O, A, P>,
+    ) -> UpgradableReaderGuard<'a, 'g, T, D, B, O, A, P> {
         let sess = Self::destruct_guard_(guard);
         sess.core().downgrade_write_to_upgradable();
         UpgradableReaderGuard::new(sess)
     }
 
     pub(super) fn downgrade_upgradable_to_reader<'g>(
-        guard: UpgradableReaderGuard<'a, 'g, T, D, B, O, A>,
-    ) -> ReaderGuard<'a, 'g, T, D, B, O, A> {
+        guard: UpgradableReaderGuard<'a, 'g, T, D, B, O, A, P>,
+    ) -> ReaderGuard<'a, 'g, T, D, B, O, A, P> {
         let sess = Self::destruct_guard_(guard);
         sess.core().downgrade_upgradable_to_read();
         ReaderGuard::new(sess)
@@ -377,10 +390,10 @@ where
 
     #[allow(clippy::type_complexity)]
     pub(super) fn try_upgrade_to_writer<'g>(
-        mut guard: UpgradableReaderGuard<'a, 'g, T, D, B, O, A>,
-    ) -> Result<WriterGuard<'a, 'g, T, D, B, O, A>, UpgradableReaderGuard<'a, 'g, T, D, B, O, A>>
+        mut guard: UpgradableReaderGuard<'a, 'g, T, D, B, O, A, P>,
+    ) -> Result<WriterGuard<'a, 'g, T, D, B, O, A, P>, UpgradableReaderGuard<'a, 'g, T, D, B, O, A, P>>
     {
-        let guard_ptr = &mut guard as *mut UpgradableReaderGuard<'a, 'g, T, D, B, O, A>;
+        let guard_ptr = &mut guard as *mut UpgradableReaderGuard<'a, 'g, T, D, B, O, A, P>;
         // SAFETY: `guard` 在本次调用中不会被移动（比较失败时原样返回），
         // 因此这里的可变借用是独占且有效的。
         if let Result::Ok(g) = Self::try_upgrade_mut_to_writer(unsafe { &mut *guard_ptr }) {
@@ -391,8 +404,8 @@ where
     }
 
     pub(super) fn try_upgrade_mut_to_writer<'g, 'u>(
-        guard: &'u mut UpgradableReaderGuard<'a, 'g, T, D, B, O, A>,
-    ) -> Result<WriterGuard<'a, 'u, T, D, B, O, A>, CoopRwLockError> {
+        guard: &'u mut UpgradableReaderGuard<'a, 'g, T, D, B, O, A, P>,
+    ) -> Result<WriterGuard<'a, 'u, T, D, B, O, A, P>, CoopRwLockError> {
         let sess = guard.share_mut();
         if sess.core().try_upgrade_now() {
             Result::Ok(WriterGuard::new(sess))
@@ -413,26 +426,26 @@ where
     }
 }
 
-impl<'a, T: ?Sized, D, B, O, A> TrAsyncRwLockAcqSess<'a, T>
-    for CooperativeAcqSession<'a, T, D, B, O, A>
+impl<'a, T: ?Sized, D, B, O, A, P> TrAsyncRwLockAcqSess<'a, T>
+    for CooperativeAcqSession<'a, T, D, B, O, A, P>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
     O: TrCmpxchOrderings,
-    A: AllocatorClone,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
     type ReaderGuard<'g>
-        = ReaderGuard<'a, 'g, T, D, B, O, A>
+        = ReaderGuard<'a, 'g, T, D, B, O, A, P>
     where
         'a: 'g;
 
     type WriterGuard<'g>
-        = WriterGuard<'a, 'g, T, D, B, O, A>
+        = WriterGuard<'a, 'g, T, D, B, O, A, P>
     where
         'a: 'g;
 
     type UpgradableGuard<'g>
-        = UpgradableReaderGuard<'a, 'g, T, D, B, O, A>
+        = UpgradableReaderGuard<'a, 'g, T, D, B, O, A, P>
     where
         'a: 'g;
 
@@ -463,7 +476,7 @@ where
     }
 
     type ReadAsync<'f>
-        = ReadAcquireAsync<'a, 'f, T, D, B, O, A>
+        = ReadAcquireAsync<'a, 'f, T, D, B, O, A, P>
     where
         'a: 'f;
 
@@ -476,7 +489,7 @@ where
     }
 
     type WriteAsync<'f>
-        = WriteAcquireAsync<'a, 'f, T, D, B, O, A>
+        = WriteAcquireAsync<'a, 'f, T, D, B, O, A, P>
     where
         'a: 'f;
 
@@ -489,7 +502,7 @@ where
     }
 
     type UpgradableReadAsync<'f>
-        = UpgradableReadAcquireAsync<'a, 'f, T, D, B, O, A>
+        = UpgradableReadAcquireAsync<'a, 'f, T, D, B, O, A, P>
     where
         'a: 'f;
 

@@ -60,7 +60,7 @@ pub(super) enum AcqProgress<A: Allocator> {
 ///
 /// 它不承载被保护的资源 `T`（资源内联在 `CooperativeRwLock` 外壳里），
 /// 因此与 `T` 的类型和大小都无关，可以稳定地放在 `Arc` 里共享。
-pub(super) struct RwCore<D, B, O = StrictOrderings, A: Allocator = Global>
+pub struct RwCore<D, B, O = StrictOrderings, A: Allocator = Global>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,

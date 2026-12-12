@@ -96,7 +96,7 @@ enum WakeAction {
 }
 
 /// Arena 版读写锁的共享内核。
-pub(super) struct RwCoreArena<D, B, O = StrictOrderings, A: Allocator = Global>
+pub struct RwCoreArena<D, B, O = StrictOrderings, A: Allocator = Global>
 where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell>,
