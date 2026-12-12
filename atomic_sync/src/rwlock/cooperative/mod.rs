@@ -55,6 +55,7 @@ mod writer_;
 #[path = "../cooperative_tests_.rs"]
 mod tests_;
 
+pub use core_::RwCore as CooperativeRwCore;
 pub use super::error_::CoopRwLockError;
 pub use reader_::{ReadAcquireAsync, ReadAcquireFuture, ReaderGuard};
 pub use rwlock_::{

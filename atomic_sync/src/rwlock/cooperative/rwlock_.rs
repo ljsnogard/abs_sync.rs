@@ -173,6 +173,18 @@ where
     A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
     P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
 {
+    /// 用调用方构造好的内核指针创建锁。
+    ///
+    /// `core` 的所有权交给锁；它必须指向由 `cell`（初值为零）构造的内核。
+    pub fn from_core(data: T, core: P) -> Self {
+        CooperativeRwLock {
+            _pin_: PhantomPinned,
+            core_: core,
+            _marker_: PhantomData,
+            data_: UnsafeCell::new(data),
+        }
+    }
+
     /// 消费本锁，取出被保护的资源。
     ///
     /// 因为 `self` 被消费，此时不可能存在任何会话或 Guard。
@@ -243,7 +255,7 @@ where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell> + Send,
     O: TrCmpxchOrderings,
-    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>> + Send,
 {
 }
 
@@ -253,7 +265,7 @@ where
     D: TrAtomicData + Unsigned,
     B: BorrowMut<<D as TrAtomicData>::AtomicCell> + Sync,
     O: TrCmpxchOrderings,
-    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>>,
+    A: AllocatorClone + Send + Sync, P: core::ops::Deref<Target = RwCore<D, B, O, A>> + Sync,
 {
 }
 

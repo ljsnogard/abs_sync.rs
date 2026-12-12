@@ -128,7 +128,7 @@ where
     O: TrCmpxchOrderings,
     A: Allocator,
 {
-    pub(super) fn new_in(cell: B, alloc: A) -> Self {
+    pub fn new_in(cell: B, alloc: A) -> Self {
         RwCoreArena {
             stat_: CoopRwState::new(cell),
             active_read_group_: AtomexPtr::new(AtomicPtr::new(core::ptr::null_mut())),

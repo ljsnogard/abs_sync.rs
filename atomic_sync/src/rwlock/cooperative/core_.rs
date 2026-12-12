@@ -95,7 +95,7 @@ where
     O: TrCmpxchOrderings,
     A: AllocatorClone,
 {
-    pub(super) fn new_in(cell: B, alloc: A) -> Self {
+    pub fn new_in(cell: B, alloc: A) -> Self {
         RwCore {
             stat_: CoopRwState::new(cell),
             queue_: SpinLock::new(QueuePayload {
