@@ -11,7 +11,7 @@ categories = ["no-std"]
 license.workspace = true
 
 [dependencies]
-abs_cancel = { git = "https://gitee.com/lino_snsalias/cancel_rs.git" }
+abs_cancel = { git = "https://github.com/ljsnogard/cancel_rs.git" }
 pin-project = "1"
 
 [dev-dependencies]
